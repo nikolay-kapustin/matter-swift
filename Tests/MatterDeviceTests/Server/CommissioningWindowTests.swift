@@ -113,4 +113,76 @@ struct CommissioningWindowTests {
 
         await server.stop()
     }
+
+    // MARK: - WindowStatus follows the window
+
+    private func windowStatus(_ bridge: MatterBridge) -> UInt64? {
+        bridge.store.get(
+            endpoint: EndpointID(rawValue: 0),
+            cluster: .adminCommissioning,
+            attribute: AdminCommissioningHandler.Attribute.windowStatus
+        )?.uintValue
+    }
+
+    @Test("WindowStatus follows every open and close, not only the cluster's commands")
+    func windowStatusFollowsTheWindow() {
+        let bridge = MatterBridge()
+        let state = bridge.commissioningState
+        let now = Date()
+        #expect(windowStatus(bridge) == 0)
+
+        state.openBasicWindow(timeout: 180, now: now)
+        #expect(windowStatus(bridge) == 2)
+
+        state.closeWindow()
+        #expect(windowStatus(bridge) == 0)
+
+        state.openBasicWindow(timeout: 180, now: now)
+        #expect(state.checkWindowExpiry(now: now.addingTimeInterval(181)))
+        #expect(windowStatus(bridge) == 0)
+
+        let verifier = InjectedPAKEVerifier(
+            w0: Data(repeating: 0x01, count: 32),
+            L: Data([0x04] + Array(repeating: 0x02, count: 64)),
+            discriminator: 3840,
+            iterations: 1000,
+            salt: Data(repeating: 0x03, count: 32)
+        )
+        state.openEnhancedWindow(timeout: 180, verifier: verifier, now: now)
+        #expect(windowStatus(bridge) == 1)
+        state.closeWindow()
+        #expect(windowStatus(bridge) == 0)
+    }
+
+    @Test("A server start without fabrics reports the basic window it opens in WindowStatus")
+    func windowStatusAfterStart() async throws {
+        let bridge = MatterBridge()
+        let server = MatterDeviceServer(
+            bridge: bridge,
+            transport: MockServerUDPTransport(),
+            discovery: MockServerDiscovery(),
+            config: .init(discriminator: 3840, passcode: 20202021, port: 5540, deviceName: "Test Bridge")
+        )
+        try await server.start()
+        #expect(windowStatus(bridge) == 2)
+        await server.closeCommissioningWindow()
+        #expect(windowStatus(bridge) == 0)
+        await server.openCommissioningWindow(timeout: 180)
+        #expect(windowStatus(bridge) == 2)
+        await server.stop()
+    }
+
+    @Test("CommissioningComplete with nothing staged leaves the window open")
+    func noOpCommissioningCompleteKeepsTheWindow() {
+        let bridge = MatterBridge()
+        let state = bridge.commissioningState
+        state.openBasicWindow(timeout: 180)
+        state.armFailSafe(expiresAt: Date().addingTimeInterval(60))
+
+        state.commitCommissioning()   // no NOC, RCAC, key or IPK staged
+
+        #expect(state.fabrics.isEmpty)
+        #expect(state.isWindowOpen)
+        #expect(windowStatus(bridge) == 2)
+    }
 }

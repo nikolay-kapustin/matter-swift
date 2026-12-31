@@ -790,6 +790,14 @@ public actor MatterDeviceServer {
             return
         }
 
+        // A new PASE handshake needs an open commissioning window: with the
+        // window closed the passcode must not open a session.
+        // A repeat of a handshake begun while it was open is answered above.
+        guard bridge.commissioningState.isWindowOpen else {
+            logger.info("PBKDFParamRequest on exchange \(exchangeID) ignored: commissioning window closed")
+            return
+        }
+
         logger.trace("PBKDFParamRequest raw (\(data.count)B): \(data.hexDump)")
 
         let request = try PASEMessages.PBKDFParamRequest.fromTLV(data)
