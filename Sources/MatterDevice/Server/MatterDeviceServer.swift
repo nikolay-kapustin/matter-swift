@@ -419,6 +419,7 @@ public actor MatterDeviceServer {
                 }
 
                 let exchangeID = allocateExchangeID()
+                var reportKey: ExchangeKey?
 
                 do {
                     // Send the first chunk. Server-initiated subscription reports
@@ -451,12 +452,25 @@ public actor MatterDeviceServer {
                         sourceNodeID: NodeID(rawValue: 0)
                     )
 
+                    // Reliable, so retransmitted until the subscriber's
+                    // StatusResponse or ACK acknowledges it. Without this a lost
+                    // report was never repeated, and the next one came only
+                    // after maxInterval, too late for the subscriber's liveness.
+                    reportKey = trackLocallyInitiated(
+                        exchangeID: exchangeID,
+                        session: entry.session,
+                        message: encrypted,
+                        peerAddress: entry.address
+                    )
                     try await send(encrypted, to: entry.address)
                     await bridge.reportSent(subscriptionID: report.subscriptionID)
                     logger.debug("Sent subscription report \(report.subscriptionID) chunk 1/\(chunks.count) to \(entry.address)")
                 } catch {
                     // Clean up pending chunks if send failed
                     pendingChunkedReports.removeValue(forKey: exchangeID)
+                    if let reportKey {
+                        exchangeManager.close(reportKey)
+                    }
                     logger.warning("Failed to send subscription report: \(error)")
                 }
             }
@@ -525,6 +539,34 @@ public actor MatterDeviceServer {
             try exchangeManager.trackTransmission(key, message: message, now: now)
         } catch {
             logger.warning("MRP tracking failed on exchange \(exchangeHeader.exchangeID): \(error)")
+        }
+    }
+
+    /// Track a reliable message that opens an exchange this server initiates
+    /// (a subscription report), for MRP retransmission.
+    ///
+    /// The subscriber's StatusResponse or ACK on the exchange arrives without
+    /// the I flag, so its inbound key, `ExchangeKey(scope:inbound:)`, is
+    /// `initiatedLocally: true` — the key used here — and its acknowledgement
+    /// stops the retransmissions.
+    ///
+    /// - Returns: the exchange's key, or `nil` if the message could not be tracked.
+    private func trackLocallyInitiated(
+        exchangeID: UInt16,
+        session: SecureSession,
+        message: Data,
+        peerAddress: MatterAddress
+    ) -> ExchangeKey? {
+        let key = ExchangeKey(scope: .secured(localSessionID: session.localSessionID), exchangeID: exchangeID, initiatedLocally: true)
+        let now = ContinuousClock.now
+        exchangeManager.open(key, peerAddress: peerAddress, now: now)
+        do {
+            try exchangeManager.trackTransmission(key, message: message, now: now)
+            return key
+        } catch {
+            exchangeManager.close(key)
+            logger.warning("MRP tracking failed on exchange \(exchangeID): \(error)")
+            return nil
         }
     }
 
