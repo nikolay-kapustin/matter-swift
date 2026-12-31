@@ -1483,6 +1483,13 @@ public actor MatterDeviceServer {
                     return
                 }
 
+                // A successful StatusResponse to a report is the subscriber's sign of
+                // life: without it, expireStale removes a healthy subscription
+                // maxInterval + margin after it was established.
+                if let subID = context.subscriptionID {
+                    await bridge.subscriptions.statusResponseReceived(subscriptionID: subID)
+                }
+
                 if let nextChunk = context.nextChunk() {
                     // Client acknowledged the previous chunk — send the next one.
                     // initiator flag matches who started the exchange:
