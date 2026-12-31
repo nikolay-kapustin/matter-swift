@@ -204,6 +204,12 @@ public final class CommissioningState: @unchecked Sendable {
     /// Called when the commissioning window is closed (for mDNS update, PASE cleanup).
     public var onWindowClosed: (() -> Void)?
 
+    /// Called on every window open and close, before `onWindowOpened` or
+    /// `onWindowClosed`. `MatterBridge` sets it to keep the Administrator
+    /// Commissioning attributes (WindowStatus, AdminFabricIndex,
+    /// AdminVendorId) in step with the window, whatever opened or closed it.
+    var onWindowStatusChanged: (() -> Void)?
+
     /// Called immediately after AddNOC stages the NOC + RCAC + IPK.
     ///
     /// Per Matter spec §4.3.5, the device SHALL begin operational mDNS advertisement
@@ -292,6 +298,7 @@ public final class CommissioningState: @unchecked Sendable {
         windowExpiry = now.addingTimeInterval(TimeInterval(timeout))
         windowAdminFabricIndex = fabricIndex
         windowAdminVendorId = vendorId
+        onWindowStatusChanged?()
         onWindowOpened?()
     }
 
@@ -319,6 +326,7 @@ public final class CommissioningState: @unchecked Sendable {
         windowAdminFabricIndex = fabricIndex
         windowAdminVendorId = vendorId
         injectedPAKEVerifier = verifier
+        onWindowStatusChanged?()
         onWindowOpened?()
     }
 
@@ -329,6 +337,7 @@ public final class CommissioningState: @unchecked Sendable {
         windowAdminFabricIndex = nil
         windowAdminVendorId = nil
         injectedPAKEVerifier = nil
+        onWindowStatusChanged?()
         onWindowClosed?()
     }
 
@@ -435,6 +444,14 @@ public final class CommissioningState: @unchecked Sendable {
         isFailSafeArmed = false
         failSafeExpiry = nil
         clearStagedState()
+
+        // Commissioning succeeded: the window that allowed it closes, so the
+        // passcode no longer opens a PASE session and the commissionable
+        // advertisement is withdrawn. Not in the no-op branch above: nothing
+        // was commissioned there.
+        if isWindowOpen {
+            closeWindow()
+        }
     }
 
     // MARK: - Persistence

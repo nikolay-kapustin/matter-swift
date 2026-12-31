@@ -124,6 +124,15 @@ public final class MatterBridge: @unchecked Sendable {
 
         setupRootEndpoint()
         setupAggregatorEndpoint()
+
+        // WindowStatus follows the window however it opens or closes (server
+        // start, expiry, CommissioningComplete, the server API), not only by
+        // the cluster's own commands. Weak, so the state does not keep the bridge alive.
+        self.commissioningState.onWindowStatusChanged = { [weak self] in
+            guard let self else { return }
+            AdminCommissioningHandler(commissioningState: self.commissioningState)
+                .updateWindowAttributes(store: self.store, endpointID: EndpointID(rawValue: 0))
+        }
     }
 
     /// Create a bridge that persists its fabrics, and load them.
